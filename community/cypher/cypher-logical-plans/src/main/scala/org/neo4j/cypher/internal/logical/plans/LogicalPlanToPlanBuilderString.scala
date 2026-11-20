@@ -31,6 +31,7 @@ import org.neo4j.cypher.internal.expressions.CachedHasProperty
 import org.neo4j.cypher.internal.expressions.CachedProperty
 import org.neo4j.cypher.internal.expressions.DecimalDoubleLiteral
 import org.neo4j.cypher.internal.expressions.DynamicRelTypeExpression
+import org.neo4j.cypher.internal.expressions.DynamicStackAction
 import org.neo4j.cypher.internal.expressions.ExplicitParameter
 import org.neo4j.cypher.internal.expressions.Expression
 import org.neo4j.cypher.internal.expressions.FunctionInvocation
@@ -2372,8 +2373,14 @@ object LogicalPlanToPlanBuilderString {
   private def stackActionString(action: StackAction): String = {
     val stackPart = action.stack.map(s => s"${escapeIdentifier(s.name)}: ").getOrElse("")
     val keyPart = action.key.map(expressionStringifier(_)).getOrElse("")
-    s"${if (action.signed) "SIGNED " else ""}${action.keyword} " +
-      s"${if (action.requiresBalance) "BALANCED" else "UNBALANCED"} $stackPart$keyPart"
+    action match {
+      case dynamic: DynamicStackAction =>
+        s"${if (dynamic.signed) "SIGNED " else ""}DYNAMIC (${expressionStringifier(dynamic.action)}) " +
+          s"${if (dynamic.requiresBalance) "BALANCED" else "UNBALANCED"} $stackPart$keyPart"
+      case _ =>
+        s"${if (action.signed) "SIGNED " else ""}${action.keyword} " +
+          s"${if (action.requiresBalance) "BALANCED" else "UNBALANCED"} $stackPart$keyPart"
+    }
   }
 
   private def stackActionStringParam(action: StackAction): Param =

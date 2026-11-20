@@ -19,6 +19,7 @@ package org.neo4j.cypher.internal.ast.factory.query
 import org.neo4j.cypher.internal.ast.Statements
 import org.neo4j.cypher.internal.ast.test.util.AstParsing.Cypher5
 import org.neo4j.cypher.internal.ast.test.util.AstParsingTestBase
+import org.neo4j.cypher.internal.expressions.DynamicStackAction
 import org.neo4j.cypher.internal.expressions.PopFromStack
 import org.neo4j.cypher.internal.expressions.PushOntoStack
 import org.neo4j.cypher.internal.expressions.RelationshipPattern
@@ -155,6 +156,26 @@ class StackActionParserTest extends AstParsingTestBase {
     parsesIn[Statements] {
       case Cypher5 => _.withError(t => t shouldBe a[SyntaxException])
       case _       => _.withError(t => t shouldBe a[SyntaxException])
+    }
+  }
+
+  test("MATCH (a)-[r:CALL STACK (y.kind) BALANCED s: y.site]->(f) RETURN f") {
+    parsesIn[Statements] {
+      case Cypher5 => _.withError(t => t shouldBe a[SyntaxException])
+      case _ => _.containing[RelationshipPattern] {
+          relPat(
+            name = Some("r"),
+            labelExpression = Some(labelRelTypeLeaf("CALL")),
+            stackAction = Some(
+              DynamicStackAction(
+                Some(StackVariable("s")(pos)),
+                prop("y", "kind"),
+                Some(prop("y", "site")),
+                true
+              )(pos)
+            )
+          )
+        }
     }
   }
 }

@@ -435,7 +435,7 @@ final case class QuantifiedPathPattern(
   val stackKeyDependencies: Set[LogicalVariable] =
     allPatternRelationships.iterator
       .flatMap(_.stackAction.iterator)
-      .flatMap(_.key.iterator)
+      .flatMap(_.expressions.iterator)
       .flatMap(_.dependencies)
       .toSet
 

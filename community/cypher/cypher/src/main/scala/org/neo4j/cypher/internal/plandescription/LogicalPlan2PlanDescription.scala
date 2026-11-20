@@ -52,6 +52,7 @@ import org.neo4j.cypher.internal.expressions.AutoExtractedParameter
 import org.neo4j.cypher.internal.expressions.DecimalDoubleLiteral
 import org.neo4j.cypher.internal.expressions.DynamicLabelExpression
 import org.neo4j.cypher.internal.expressions.DynamicRelTypeExpression
+import org.neo4j.cypher.internal.expressions.DynamicStackAction
 import org.neo4j.cypher.internal.expressions.ElementTypeName
 import org.neo4j.cypher.internal.expressions.Expression
 import org.neo4j.cypher.internal.expressions.FunctionInvocation
@@ -3619,7 +3620,14 @@ case class LogicalPlan2PlanDescription(
     stackAction.map { action =>
       val stackPart = action.stack.map(s => s"${s.name}: ").getOrElse("")
       val keyPart = action.key.map(k => asPrettyString(k).prettifiedString).getOrElse("")
-      PrettyString(s"${action.stackClause} $stackPart$keyPart")
+      action match {
+        case dynamic: DynamicStackAction =>
+          val balance = if (dynamic.requiresBalance) "BALANCED" else "UNBALANCED"
+          val actionPart = asPrettyString(dynamic.action).prettifiedString
+          PrettyString(s"STACK ($actionPart) $balance $stackPart$keyPart")
+        case _ =>
+          PrettyString(s"${action.stackClause} $stackPart$keyPart")
+      }
     }
 
   private def callInTxsDetails(

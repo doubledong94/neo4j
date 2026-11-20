@@ -32,6 +32,12 @@ sealed trait StackAction extends ASTNode {
   def key: Option[Expression]
 
   /**
+   * All expressions referenced by this action: the key, and for a [[DynamicStackAction]] also the
+   * expression that chooses the action. Used to collect dependencies and to validate expressions.
+   */
+  def expressions: Seq[Expression] = key.toSeq
+
+  /**
    * Whether the stack this action is applied to must be empty for the quantified path pattern to
    * emit a result. This is what the mandatory `BALANCED` / `UNBALANCED` qualifier of a stack action
    * expresses; stacks that are only annotated `UNBALANCED` may remain non-empty.
@@ -47,8 +53,9 @@ sealed trait StackAction extends ASTNode {
 
   /** The action keyword, `PUSH` or `POP`. */
   def keyword: String = this match {
-    case _: PushOntoStack => "PUSH"
-    case _: PopFromStack  => "POP"
+    case _: PushOntoStack      => "PUSH"
+    case _: PopFromStack       => "POP"
+    case _: DynamicStackAction => "BY"
   }
 
   /**
@@ -84,4 +91,32 @@ final case class PopFromStack(
 
   override def mapExpressions(f: Expression => Expression): StackAction =
     copy(key = key.map(f))(position)
+}
+
+/**
+ * A stack action whose push/pop decision is made at runtime by `action`.
+ *
+ * `action` is evaluated once per traversal and must yield `'PUSH'`, `'POP'` or `'NONE'`
+ * (`null`/other values are treated as `'NONE'`, i.e. leave the stack unchanged). This makes it
+ * possible to walk a single relationship type (e.g. `FLOWS`/`NEXT`) and only act on the hops that
+ * occur at a call boundary.
+ *
+ * Syntax: `STACK ( <action> ) BALANCED|UNBALANCED [name:] key`.
+ */
+final case class DynamicStackAction(
+  stack: Option[StackVariable],
+  action: Expression,
+  key: Option[Expression],
+  requiresBalance: Boolean = false,
+  signed: Boolean = false
+)(val position: InputPosition) extends StackAction {
+
+  override def keyword: String = "BY"
+
+  override def stackClause: String = "STACK"
+
+  override def expressions: Seq[Expression] = action +: key.toSeq
+
+  override def mapExpressions(f: Expression => Expression): StackAction =
+    copy(action = f(action), key = key.map(f))(position)
 }

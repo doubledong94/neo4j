@@ -37,6 +37,7 @@ import org.neo4j.cypher.internal.expressions.AndsReorderable
 import org.neo4j.cypher.internal.expressions.CachedProperty
 import org.neo4j.cypher.internal.expressions.DecimalDoubleLiteral
 import org.neo4j.cypher.internal.expressions.DynamicRelTypeExpression
+import org.neo4j.cypher.internal.expressions.DynamicStackAction
 import org.neo4j.cypher.internal.expressions.EntityType
 import org.neo4j.cypher.internal.expressions.Equals
 import org.neo4j.cypher.internal.expressions.ExplicitParameter
@@ -4062,6 +4063,42 @@ abstract class AbstractLogicalPlanBuilder[T, IMPL <: AbstractLogicalPlanBuilder[
     val signed = text.startsWith("SIGNED ")
     val withoutSigned = if (signed) text.substring("SIGNED ".length) else text
 
+    if (withoutSigned.startsWith("DYNAMIC ")) {
+      val rest = withoutSigned.substring("DYNAMIC ".length)
+      // The dynamic action is parenthesized so it may contain spaces and nested parentheses.
+      if (!rest.startsWith("(")) {
+        throw new IllegalArgumentException(s"Cannot parse stack action '$text'")
+      }
+      var depth = 0
+      var close = -1
+      var i = 0
+      while (close < 0 && i < rest.length) {
+        rest.charAt(i) match {
+          case '(' => depth += 1
+          case ')' =>
+            depth -= 1
+            if (depth == 0) close = i
+          case _ =>
+        }
+        i += 1
+      }
+      if (close < 0) throw new IllegalArgumentException(s"Cannot parse stack action '$text'")
+      val actionText = rest.substring(1, close).trim
+      val afterAction = rest.substring(close + 1).trim
+      val (balance, afterBalance) = afterAction.split(" ", 2) match {
+        case Array(b)        => (b, "")
+        case Array(b, rest2) => (b, rest2)
+      }
+      val requiresBalance = balance match {
+        case "BALANCED"   => true
+        case "UNBALANCED" => false
+        case other => throw new IllegalArgumentException(s"Unknown stack balance '$other' in stack action '$text'")
+      }
+      val (stackName, keyText) = splitStackNameAndKey(afterBalance)
+      val key = Option(keyText).map(_.trim).filter(_.nonEmpty).map(parseExpression)
+      return DynamicStackAction(stackName, parseExpression(actionText), key, requiresBalance, signed)(pos)
+    }
+
     val (keyword, afterKeyword) = withoutSigned.split(" ", 2) match {
       case Array(k, rest) => (k, rest)
       case _              => throw new IllegalArgumentException(s"Cannot parse stack action '$text'")
@@ -4078,16 +4115,7 @@ abstract class AbstractLogicalPlanBuilder[T, IMPL <: AbstractLogicalPlanBuilder[
       case other        => throw new IllegalArgumentException(s"Unknown stack balance '$other' in stack action '$text'")
     }
 
-    val (stackName, keyText) = {
-      val colon = afterBalance.indexOf(": ")
-      val possibleName = if (colon > 0) afterBalance.substring(0, colon) else ""
-      val isPlainName = possibleName.matches("[a-zA-Z_][a-zA-Z0-9_]*")
-      val isBacktickedName = possibleName.length >= 2 && possibleName.startsWith("`") && possibleName.endsWith("`")
-      if (colon > 0 && (isPlainName || isBacktickedName)) {
-        val name = if (isBacktickedName) possibleName.substring(1, possibleName.length - 1) else possibleName
-        (Some(StackVariable(name)(pos)), afterBalance.substring(colon + 2))
-      } else (None, afterBalance)
-    }
+    val (stackName, keyText) = splitStackNameAndKey(afterBalance)
     val key = Option(keyText).map(_.trim).filter(_.nonEmpty).map(parseExpression)
 
     keyword match {
@@ -4095,6 +4123,18 @@ abstract class AbstractLogicalPlanBuilder[T, IMPL <: AbstractLogicalPlanBuilder[
       case "POP"  => PopFromStack(stackName, key, requiresBalance, signed)(pos)
       case other => throw new IllegalArgumentException(s"Unknown stack action keyword '$other' in stack action '$text'")
     }
+  }
+
+  /** Splits `[name:] key` into the optional stack name and the remaining key text. */
+  private def splitStackNameAndKey(afterBalance: String): (Option[StackVariable], String) = {
+    val colon = afterBalance.indexOf(": ")
+    val possibleName = if (colon > 0) afterBalance.substring(0, colon) else ""
+    val isPlainName = possibleName.matches("[a-zA-Z_][a-zA-Z0-9_]*")
+    val isBacktickedName = possibleName.length >= 2 && possibleName.startsWith("`") && possibleName.endsWith("`")
+    if (colon > 0 && (isPlainName || isBacktickedName)) {
+      val name = if (isBacktickedName) possibleName.substring(1, possibleName.length - 1) else possibleName
+      (Some(StackVariable(name)(pos)), afterBalance.substring(colon + 2))
+    } else (None, afterBalance)
   }
 
   /**

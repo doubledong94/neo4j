@@ -24,6 +24,7 @@ import org.neo4j.cypher.internal.ast.prettifier.PatternStringifier
 import org.neo4j.cypher.internal.ast.semantics.SemanticCheck.success
 import org.neo4j.cypher.internal.ast.semantics.SemanticCheck.when
 import org.neo4j.cypher.internal.ast.semantics.SemanticExpressionCheck.TypeMismatchContext
+import org.neo4j.cypher.internal.expressions.DynamicStackAction
 import org.neo4j.cypher.internal.expressions.Expression
 import org.neo4j.cypher.internal.expressions.FixedQuantifier
 import org.neo4j.cypher.internal.expressions.GraphPatternQuantifier
@@ -286,7 +287,11 @@ object SemanticPatternCheck extends SemanticAnalysisTooling {
           if (quantifierCanBeEmpty(qpp.quantifier)) SemanticCheck.success
           else {
             val actions = stackActionsIn(qpp)
-            val pushedStacks = actions.collect { case PushOntoStack(stack, _, _, _) => stackName(stack) }.toSet
+            // A dynamic action may push (depending on the row), so it counts as a potential push.
+            val pushedStacks = actions.collect {
+              case PushOntoStack(stack, _, _, _)         => stackName(stack)
+              case DynamicStackAction(stack, _, _, _, _) => stackName(stack)
+            }.toSet
             actions
               .filter(action => action.requiresBalance && !pushedStacks.contains(stackName(action.stack)))
               .foldSemanticCheck { action =>
@@ -736,10 +741,10 @@ object SemanticPatternCheck extends SemanticAnalysisTooling {
         // Positions outside a quantified path pattern are reported by
         // `checkStackConstraintsOnlyInQuantifiedPaths`, which runs for every pattern. Reporting a
         // clause-specific error here as well would duplicate that diagnostic for CREATE/INSERT/MERGE.
-        val keyCheck = action.key.foldSemanticCheck(key =>
-          SemanticExpressionCheck.simple(key) chain checkNoSubqueryInStackKey(key)
+        // Keys and a dynamic action expression are all evaluated per repetition on the inner row.
+        action.expressions.foldSemanticCheck(expr =>
+          SemanticExpressionCheck.simple(expr) chain checkNoSubqueryInStackKey(expr)
         )
-        keyCheck
       }
 
     val stringifier = ExpressionStringifier()

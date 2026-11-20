@@ -137,4 +137,33 @@ class StackActionRuntimeTest extends CypherFunSuite {
     val stacks = pop.applyTo(emptyStacks, null, null).get
     StackActionRuntime.areRequiredStacksBalanced(Array(pop), stacks) shouldBe false
   }
+
+  private def dynamic(action: String, key: Option[String] = None): StackActionRuntime.Dynamic =
+    StackActionRuntime.Dynamic(
+      stackName,
+      Literal(Values.stringValue(action)),
+      key.map(k => Literal(Values.stringValue(k)))
+    )
+
+  test("a dynamic action decides push/pop/none from its expression") {
+    val pushed = dynamic("PUSH").applyTo(emptyStacks, null, null).get
+    pushed(stackName).depth should equal(1)
+    dynamic("NONE").applyTo(pushed, null, null).get should equal(pushed)
+    dynamic("POP").applyTo(pushed, null, null).get(stackName) should equal(
+      StackActionRuntime.StackValue.Empty
+    )
+  }
+
+  test("a dynamic pop with a key only matches the same key") {
+    val pushed = dynamic("PUSH", Some("A")).applyTo(emptyStacks, null, null).get
+    dynamic("POP", Some("B")).applyTo(pushed, null, null) should equal(None)
+    dynamic("POP", Some("A")).applyTo(pushed, null, null).get(stackName) should equal(
+      StackActionRuntime.StackValue.Empty
+    )
+  }
+
+  test("a dynamic action with a null or unknown value is a no-op") {
+    val unknown = StackActionRuntime.Dynamic(stackName, Literal(Values.NO_VALUE), None)
+    unknown.applyTo(emptyStacks, null, null).get should equal(emptyStacks)
+  }
 }

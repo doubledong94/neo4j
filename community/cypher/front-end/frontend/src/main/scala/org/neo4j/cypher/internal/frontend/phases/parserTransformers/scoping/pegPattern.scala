@@ -299,8 +299,10 @@ object pegPattern {
           labelExpressionOpt.map(labelExpression => scopePredicate(labelExpression, predicateIncoming))
         val propertiesScopeOpt = propertiesOpt.map(expression => scopePredicate(expression, predicateIncoming))
         val predicateScopeOpt = predicateOpt.map(predicate => scopePredicate(predicate, predicateIncoming))
-        val stackActionScopeOpt =
-          stackActionOpt.flatMap(_.key).map(key => scopePredicate(key, predicateIncoming))
+        // Both the key and a dynamic action expression are evaluated per repetition and must be
+        // scoped (and therefore renamed to the pattern's singletons) like the other expressions.
+        val stackActionScopeOpts =
+          stackActionOpt.toSeq.flatMap(_.expressions).map(expr => scopePredicate(expr, predicateIncoming))
         val matchesIter = variableOpt.exists(v => forceFreshExceptIter.exists(_.name == v.name))
         val effectivelyForceFresh = forceFreshExceptIter.isDefined && !matchesIter
         val (boundVariables, newVariables) =
@@ -311,7 +313,7 @@ object pegPattern {
           else newVariables.toSeq
         val columns = variableOpt.toSeq
         val children =
-          Seq(labelExpressionScopeOpt, propertiesScopeOpt, predicateScopeOpt, stackActionScopeOpt).flatten
+          Seq(labelExpressionScopeOpt, propertiesScopeOpt, predicateScopeOpt).flatten ++ stackActionScopeOpts
         val declared = Declarations(Seq.empty, newVariablesWithAnon)
         incoming.resultScope(
           TableResult(columns),

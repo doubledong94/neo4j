@@ -2608,4 +2608,5 @@ endOfFile
 
 stackAction
    : SIGNED? (PUSH | POP) (BALANCED | UNBALANCED) (symbolicNameString COLON)? expression
+   | SIGNED? LPAREN expression RPAREN (BALANCED | UNBALANCED) (symbolicNameString COLON)? expression
    ;

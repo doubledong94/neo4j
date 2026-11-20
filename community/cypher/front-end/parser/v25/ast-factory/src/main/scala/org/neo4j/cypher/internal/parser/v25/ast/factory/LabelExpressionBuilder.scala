@@ -20,6 +20,7 @@ import org.antlr.v4.runtime.RuleContext
 import org.antlr.v4.runtime.tree.TerminalNode
 import org.neo4j.cypher.internal.expressions
 import org.neo4j.cypher.internal.expressions.DynamicLabelOrRelTypeExpression
+import org.neo4j.cypher.internal.expressions.DynamicStackAction
 import org.neo4j.cypher.internal.expressions.Expression
 import org.neo4j.cypher.internal.expressions.LabelName
 import org.neo4j.cypher.internal.expressions.LabelOrRelTypeName
@@ -85,13 +86,20 @@ trait LabelExpressionBuilder extends Cypher25ParserListener {
 
   final override def exitStackAction(ctx: Cypher25Parser.StackActionContext): Unit = {
     val stack = Option(ctx.symbolicNameString()).map(name => StackVariable(name.ast())(pos(name)))
-    val key = astOpt[Expression](ctx.expression())
     val requiresBalance = ctx.BALANCED() != null
     val signed = ctx.SIGNED() != null
     val p = pos(ctx)
     ctx.ast =
-      if (ctx.PUSH() != null) PushOntoStack(stack, key, requiresBalance, signed)(p)
-      else PopFromStack(stack, key, requiresBalance, signed)(p)
+      if (ctx.LPAREN() != null) {
+        // Dynamic form: STACK ( <action> ) BALANCED|UNBALANCED [name:] key
+        val action = ctx.expression(0).ast.asInstanceOf[Expression]
+        val key = astOpt[Expression](ctx.expression(1))
+        DynamicStackAction(stack, action, key, requiresBalance, signed)(p)
+      } else {
+        val key = astOpt[Expression](ctx.expression(0))
+        if (ctx.PUSH() != null) PushOntoStack(stack, key, requiresBalance, signed)(p)
+        else PopFromStack(stack, key, requiresBalance, signed)(p)
+      }
   }
 
   final override def exitNodeLabels(ctx: Cypher25Parser.NodeLabelsContext): Unit = {

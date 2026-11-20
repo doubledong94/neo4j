@@ -19,6 +19,7 @@
  */
 package org.neo4j.cypher.internal.runtime.interpreted.pipes
 
+import org.neo4j.cypher.internal.expressions.DynamicStackAction
 import org.neo4j.cypher.internal.expressions.PopFromStack
 import org.neo4j.cypher.internal.expressions.PushOntoStack
 import org.neo4j.cypher.internal.expressions.{Expression => AstExpression}
@@ -28,6 +29,7 @@ import org.neo4j.cypher.internal.runtime.interpreted.commands.expressions.{Expre
 import org.neo4j.memory.HeapEstimator
 import org.neo4j.values.AnyValue
 import org.neo4j.values.Equality
+import org.neo4j.values.storable.TextValue
 import org.neo4j.values.storable.Values
 
 /**
@@ -155,6 +157,14 @@ object StackActionRuntime {
           Push(stackName, action.key.map(toCommandExpression), action.requiresBalance, action.signed)
         case _: PopFromStack =>
           Pop(stackName, action.key.map(toCommandExpression), action.requiresBalance, action.signed)
+        case dynamic: DynamicStackAction =>
+          Dynamic(
+            stackName,
+            toCommandExpression(dynamic.action),
+            dynamic.key.map(toCommandExpression),
+            dynamic.requiresBalance,
+            dynamic.signed
+          )
       }
     }.toArray
 
@@ -303,5 +313,41 @@ object StackActionRuntime {
         None
       }
     }
+  }
+
+  /**
+   * A stack action whose push/pop decision is made at runtime by `action`.
+   *
+   * `action` is evaluated per traversal; `'PUSH'`/`'POP'` (case-insensitive) delegate to the same
+   * logic as the static actions, anything else (including `null`) is a no-op. This lets a single
+   * quantified path pattern walk one relationship type and only act on the hops that occur at a
+   * call boundary.
+   */
+  final case class Dynamic(
+    stackName: String,
+    action: CompiledExpression,
+    key: Option[CompiledExpression],
+    requiresBalance: Boolean = false,
+    signed: Boolean = false
+  ) extends StackActionRuntime {
+
+    override def withSigned: StackActionRuntime = if (signed) this else copy(signed = true)
+
+    override def applyToWithHeapDelta(
+      stacks: Map[String, StackValue],
+      row: ReadableRow,
+      state: QueryState
+    ): Option[Applied] =
+      action(row, state) match {
+        case text: TextValue =>
+          text.stringValue().toUpperCase(java.util.Locale.ROOT) match {
+            case "PUSH" =>
+              Push(stackName, key, requiresBalance, signed).applyToWithHeapDelta(stacks, row, state)
+            case "POP" =>
+              Pop(stackName, key, requiresBalance, signed).applyToWithHeapDelta(stacks, row, state)
+            case _ => Some(Applied(stacks, 0L))
+          }
+        case _ => Some(Applied(stacks, 0L))
+      }
   }
 }

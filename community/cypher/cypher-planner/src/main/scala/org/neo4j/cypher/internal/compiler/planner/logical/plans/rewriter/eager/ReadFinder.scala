@@ -1452,7 +1452,7 @@ object ReadFinder {
     semanticTable: SemanticTable
   ): PlanReads =
     stackActions.foldLeft(acc) { (acc, action) =>
-      action.key.fold(acc)(processFilterExpression(acc, _, semanticTable))
+      action.expressions.foldLeft(acc)(processFilterExpression(_, _, semanticTable))
     }
 
   private def processFilterExpression(acc: PlanReads, expression: Expression, semanticTable: SemanticTable): PlanReads =

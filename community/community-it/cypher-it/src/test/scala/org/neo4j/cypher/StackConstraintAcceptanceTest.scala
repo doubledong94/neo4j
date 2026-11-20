@@ -245,4 +245,60 @@ class StackConstraintAcceptanceTest extends ExecutionEngineFunSuite {
 
     result.toList should equal(List(Map("name" -> "B")))
   }
+
+  private val dynamicAction =
+    "CASE WHEN endNode(f).kind = 'CALLED_PARAM' THEN 'PUSH' " +
+      "WHEN endNode(f).kind = 'CALLED_RETURN' THEN 'POP' ELSE 'NONE' END"
+
+  private def createDataFlowGraph(): Unit = {
+    // Two callers enter the same flow; one is a real parameter slot with site A, the other with site B.
+    // The single return slot has site A, so only caller A can pop it with a matching key.
+    val sA = createNode(Map("name" -> "sA"))
+    val sB = createNode(Map("name" -> "sB"))
+    val pA = createNode(Map("name" -> "pA", "kind" -> "CALLED_PARAM", "site" -> "A"))
+    val pB = createNode(Map("name" -> "pB", "kind" -> "CALLED_PARAM", "site" -> "B"))
+    val body = createNode(Map("name" -> "body"))
+    val rA = createNode(Map("name" -> "rA", "kind" -> "CALLED_RETURN", "site" -> "A"))
+    relate(sA, pA, "F", Map[String, Any]())
+    relate(sB, pB, "F", Map[String, Any]())
+    relate(pA, body, "F", Map[String, Any]())
+    relate(pB, body, "F", Map[String, Any]())
+    relate(body, rA, "F", Map[String, Any]())
+  }
+
+  test("a dynamic stack action pushes and pops on a single relationship type, matching by key") {
+    createDataFlowGraph()
+
+    val result = execute(
+      s"""CYPHER 25 MATCH (start {name: 'sA'})
+         |      ((x)-[f:F STACK ($dynamicAction) BALANCED endNode(f).site]->(y))+ (end)
+         |RETURN DISTINCT end.name AS name""".stripMargin
+    )
+
+    result.toList should equal(List(Map("name" -> "rA")))
+  }
+
+  test("a dynamic stack action prunes a path whose return key does not match the pushed key") {
+    createDataFlowGraph()
+
+    val result = execute(
+      s"""CYPHER 25 MATCH (start {name: 'sB'})
+         |      ((x)-[f:F STACK ($dynamicAction) BALANCED endNode(f).site]->(y))+ (end)
+         |RETURN DISTINCT end.name AS name""".stripMargin
+    )
+
+    result.toList should equal(List.empty)
+  }
+
+  test("the interpreted runtime also applies a dynamic stack action") {
+    createDataFlowGraph()
+
+    val result = execute(
+      s"""CYPHER 25 runtime=legacy MATCH (start {name: 'sA'})
+         |      ((x)-[f:F STACK ($dynamicAction) BALANCED endNode(f).site]->(y))+ (end)
+         |RETURN DISTINCT end.name AS name""".stripMargin
+    )
+
+    result.toList should equal(List(Map("name" -> "rA")))
+  }
 }

@@ -119,6 +119,7 @@ object RememberToUpdateAstGeneratorTest {
     "org.neo4j.cypher.internal.expressions.DifferentRelationships",
     "org.neo4j.cypher.internal.expressions.Disjoint",
     "org.neo4j.cypher.internal.expressions.DisjointNodes",
+    "org.neo4j.cypher.internal.expressions.DynamicStackAction",
     "org.neo4j.cypher.internal.expressions.ElementIdToLongId",
     "org.neo4j.cypher.internal.expressions.GetDegree",
     "org.neo4j.cypher.internal.expressions.HasDegree",

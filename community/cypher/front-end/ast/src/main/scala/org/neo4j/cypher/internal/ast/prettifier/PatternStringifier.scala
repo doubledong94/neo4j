@@ -17,6 +17,7 @@
 package org.neo4j.cypher.internal.ast.prettifier
 
 import org.neo4j.cypher.internal.expressions.AnonymousPatternPart
+import org.neo4j.cypher.internal.expressions.DynamicStackAction
 import org.neo4j.cypher.internal.expressions.Expression
 import org.neo4j.cypher.internal.expressions.FixedQuantifier
 import org.neo4j.cypher.internal.expressions.IntervalQuantifier
@@ -201,7 +202,13 @@ private class DefaultPatternStringifier(expr: ExpressionStringifier) extends Pat
   private def stringifyStackAction(action: StackAction): String = {
     val stackPart = action.stack.map(v => s"${expr.backtick(v.name, shouldBacktickEmpty = true)}: ").getOrElse("")
     val keyPart = action.key.map(expr.apply).getOrElse("")
-    s"${action.stackClause} $stackPart$keyPart"
+    action match {
+      case dynamic: DynamicStackAction =>
+        val balance = if (dynamic.requiresBalance) "BALANCED" else "UNBALANCED"
+        s"STACK (${expr(dynamic.action)}) $balance $stackPart$keyPart"
+      case _ =>
+        s"${action.stackClause} $stackPart$keyPart"
+    }
   }
 
   private def concatenate(separator: String, fragments: Seq[Option[String]]): Option[String] =
