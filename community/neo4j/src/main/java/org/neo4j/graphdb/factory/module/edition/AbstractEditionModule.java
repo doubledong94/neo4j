@@ -102,6 +102,7 @@ public abstract class AbstractEditionModule {
         SpecialBuiltInProcedures.get().install(globalProcedures);
         registerEditionSpecificProcedures(globalProcedures, databaseContextProvider);
         globalProcedures.registerProcedure(BuiltInProcedures.class);
+        globalProcedures.registerProcedure(org.neo4j.procedure.builtin.ShishanReachProcedures.class);
         globalProcedures.registerProcedure(TokenProcedures.class);
         globalProcedures.registerProcedure(BuiltInDbmsProcedures.class);
         globalProcedures.registerProcedure(FulltextProcedures.class);

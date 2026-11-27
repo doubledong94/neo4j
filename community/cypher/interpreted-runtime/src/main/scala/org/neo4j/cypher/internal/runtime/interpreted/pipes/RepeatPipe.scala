@@ -37,6 +37,7 @@ import org.neo4j.cypher.internal.runtime.interpreted.pipes.RepeatPipe.TrailModeC
 import org.neo4j.cypher.internal.runtime.interpreted.pipes.RepeatPipe.TraversalModeConstraint
 import org.neo4j.cypher.internal.runtime.interpreted.pipes.RepeatPipe.WalkModeConstraint
 import org.neo4j.cypher.internal.runtime.interpreted.pipes.RepeatPipe.emptyLists
+import org.neo4j.cypher.internal.runtime.interpreted.trace.QppTrace
 import org.neo4j.cypher.internal.util.Repetition
 import org.neo4j.cypher.internal.util.attribution.Id
 import org.neo4j.cypher.operations.CypherTypeValueMapper
@@ -426,6 +427,9 @@ case class RepeatPipe(
       outerRow.getByName(start) match {
         case startNode: VirtualNodeValue =>
           val stack = newArrayDeque[LegacyRepeatState](tracker)
+          if (QppTrace.enabled) {
+            QppTrace.begin(java.lang.Long.toString(startNode.id()))
+          }
           if (repetition.max.isGreaterThan(0)) {
             stack.push(createNewState(outerRow, startNode, tracker, state))
           }
@@ -450,6 +454,9 @@ case class RepeatPipe(
             }
 
             override protected[this] def closeMore(): Unit = {
+              if (QppTrace.enabled) {
+                QppTrace.end("closed")
+              }
               if (stackHead != null) {
                 stackHead.close(tracker)
               }
@@ -472,11 +479,22 @@ case class RepeatPipe(
                 val nextStacksOpt: Option[StackActionRuntime.Applied] =
                   if (stackActions.isEmpty) None else applyStackActions(stackHead.stacks, row, state)
                 if (nextStacksOpt.isEmpty && stackActions.nonEmpty) {
+                  if (QppTrace.enabled) {
+                    QppTrace.prune(stackHead.iterations, java.lang.Long.toString(innerEndNode.id()), stackHead.stacks)
+                  }
                   produceNext()
                 } else {
                   val (nextStacks, nextStacksHeapUsage) = nextStacksOpt match {
                     case Some(applied) => (applied.stacks, math.max(0L, applied.heapDelta))
                     case None          => (stackHead.stacks, 0L)
+                  }
+                  if (QppTrace.enabled) {
+                    QppTrace.descend(
+                      stackHead.iterations,
+                      java.lang.Long.toString(innerEndNode.id()),
+                      nextStacks,
+                      QppTrace.depthOf(stackHead.stacks)
+                    )
                   }
                   val newGroupNodes = computeGroupVariables(groupNodeNames, stackHead.groupNodes, row, tracker)
                   val newGroupRels =
@@ -496,6 +514,9 @@ case class RepeatPipe(
                   val balanced = StackActionRuntime.areRequiredStacksBalanced(stackActions, nextStacks)
                   // if iterated long enough emit, otherwise recurse
                   if (stackHead.iterations >= repetition.min && balanced && testEndNode(row, innerEndNode)) {
+                    if (QppTrace.enabled) {
+                      QppTrace.goal(stackHead.iterations, java.lang.Long.toString(innerEndNode.id()))
+                    }
                     val resultRow = row.copyWith(computeNewEntries(
                       newGroupNodes,
                       newGroupRels,
@@ -514,6 +535,11 @@ case class RepeatPipe(
                 }
                 // Run RHS with previous end-node as new innerStartNode
                 stackHead = stack.pop()
+                if (QppTrace.enabled) {
+                  // Depth of the state we return to. `stack.size` would be the number of pending
+                  // states (siblings included), which is not a path length.
+                  QppTrace.pop(stackHead.iterations - 1)
+                }
                 outerRow.set(innerStart, VirtualValues.node(stackHead.endNode))
 
                 // Set initial accumulator values
@@ -526,6 +552,9 @@ case class RepeatPipe(
                 innerResult = inner.createResults(innerState).filter(filterRow(_, stackHead))
                 produceNext()
               } else {
+                if (QppTrace.enabled) {
+                  QppTrace.end("exhausted")
+                }
                 None
               }
             }

@@ -40,6 +40,7 @@ import org.neo4j.cypher.internal.runtime.interpreted.pipes.PipeWithSource
 import org.neo4j.cypher.internal.runtime.interpreted.pipes.QueryState
 import org.neo4j.cypher.internal.runtime.interpreted.pipes.RepeatPipe.emptyLists
 import org.neo4j.cypher.internal.runtime.interpreted.pipes.StackActionRuntime
+import org.neo4j.cypher.internal.runtime.interpreted.trace.QppTrace
 import org.neo4j.cypher.internal.runtime.slotted.SlottedRow
 import org.neo4j.cypher.internal.runtime.slotted.expressions.AcyclicState
 import org.neo4j.cypher.internal.runtime.slotted.expressions.TrailState
@@ -482,6 +483,9 @@ case class RepeatSlottedPipe(
         rhsInitialRow.copyFrom(outerRow, argumentSize.nLongs, argumentSize.nReferences)
 
         val stack = newArrayDeque[SlottedRepeatState](tracker)
+        if (QppTrace.enabled) {
+          QppTrace.begin(java.lang.Long.toString(startNode))
+        }
         if (repetition.max.isGreaterThan(0)) {
           stack.push(createNewState(outerRowForReading = outerRow, startNode, tracker, state))
         }
@@ -491,6 +495,9 @@ case class RepeatSlottedPipe(
           private var emitFirst = repetition.min == 0
 
           override protected[this] def closeMore(): Unit = {
+            if (QppTrace.enabled) {
+              QppTrace.end("closed")
+            }
             if (stackHead != null) {
               stackHead.close(tracker)
             }
@@ -527,12 +534,23 @@ case class RepeatSlottedPipe(
               val nextStacksOpt: Option[StackActionRuntime.Applied] =
                 if (stackActions.isEmpty) None else applyStackActions(stackHead.stacks, row, state)
               if (nextStacksOpt.isEmpty && stackActions.nonEmpty) {
+                if (QppTrace.enabled) {
+                  QppTrace.prune(stackHead.iterations, java.lang.Long.toString(innerEndNode), stackHead.stacks)
+                }
                 // A stack action pruned this repetition
                 produceNext()
               } else {
                 val (nextStacks, nextStacksHeapUsage) = nextStacksOpt match {
                   case Some(applied) => (applied.stacks, math.max(0L, applied.heapDelta))
                   case None          => (stackHead.stacks, 0L)
+                }
+                if (QppTrace.enabled) {
+                  QppTrace.descend(
+                    stackHead.iterations,
+                    java.lang.Long.toString(innerEndNode),
+                    nextStacks,
+                    QppTrace.depthOf(stackHead.stacks)
+                  )
                 }
                 if (repetition.max.isGreaterThan(stackHead.iterations)) {
                   stack.push(createNextState(
@@ -547,6 +565,9 @@ case class RepeatSlottedPipe(
                 val balanced = StackActionRuntime.areRequiredStacksBalanced(stackActions, nextStacks)
                 // if iterated long enough emit, otherwise recurse
                 if (stackHead.iterations >= repetition.min && balanced && testEndNode(row, innerEndNode)) {
+                  if (QppTrace.enabled) {
+                    QppTrace.goal(stackHead.iterations, java.lang.Long.toString(innerEndNode))
+                  }
                   newResultRow(
                     row,
                     stackHead.groupNodes,
@@ -565,6 +586,10 @@ case class RepeatSlottedPipe(
               }
               // Run RHS with previous end-node as new innerStartNode
               stackHead = stack.pop()
+              if (QppTrace.enabled) {
+                // Depth of the state we return to (see RepeatPipe).
+                QppTrace.pop(stackHead.iterations - 1)
+              }
               rhsInitialRow.setLongAt(innerStartOffset, stackHead.node)
 
               stackHead match {
@@ -588,6 +613,9 @@ case class RepeatSlottedPipe(
               innerResult = inner.createResults(innerState)
               produceNext()
             } else {
+              if (QppTrace.enabled) {
+                QppTrace.end("exhausted")
+              }
               if (stackHead != null) {
                 stackHead.close(tracker)
                 stackHead = null
